@@ -5,6 +5,8 @@
 //  {op:'reset_pw', id, pw?} · {op:'unlock', id} · {op:'delete', id}
 //  {op:'bulk_create', items:[{id, name, role, org, phone, sup, driverId, sid, expiresAt}]}   (최대 200개)
 //  {op:'bulk', action:'suspend'|'resume'|'unlock'|'reset_pw'|'delete', ids:[...]}       (최대 200개)
+//  {op:'sec_get'} · {op:'sec_set', otpAdmin, single, adminIps:[...]}  → 보안 설정 (관리자 OTP·동시 접속 차단·관리자 허용 IP)
+//  {op:'otp_reset', id}                                → 그 계정의 OTP 등록 초기화 (다음 로그인 때 다시 등록)
 //  {op:'approve', rid, id, role, name?, org?, phone?, sup?, driverId?, sid?, expiresAt?} · {op:'reject', rid, reason?}
 // 비밀번호는 PBKDF2 해시로만 저장하고 목록에도 내려주지 않는다. 발급·초기화한 비밀번호는 첫 로그인 때 바꾸게 한다.
 // 임시 비밀번호를 비워 보내면 서버가 안전하게 만들어 응답에 한 번만 돌려준다.
@@ -13,6 +15,7 @@ const ROLE_LABEL = {admin:'센터 관리자', staff:'센터 직원', viewer:'열
 const MAX_BULK = 200;
 class Bad extends Error{constructor(m){super(m);this.code = 400;}}
 
+async function secView(){const p = await C.secPolicy();return {otpAdmin:p.otpAdmin, single:p.single, adminIps:p.adminIps || [], envIps:p.envIps || []};}
 async function adminCount(){const all = await C.listCol('users');return all.filter(x => x.data && x.data.role === 'admin' && x.data.active !== false).length;}
 function links(b, role){
   const o = {sup:null, driverId:null, sid:null};
@@ -32,7 +35,8 @@ module.exports = async (req, res) => {
   if (req.method !== 'POST') return C.send(res, 405, {error:'method'});
   if (!C.configured() || !C.encReady()) return C.send(res, 503, {error:'storage_not_configured'});
   try{
-    const me = await C.who(req);if (!me || me.role !== 'admin' || !me.uid) return C.send(res, 403, {error:'센터 관리자만 회원을 관리할 수 있습니다.'});
+    const me = await C.who(req);if (!me) return C.unauth(req, res);
+    if (!me || me.role !== 'admin' || !me.uid) return C.send(res, 403, {error:'센터 관리자만 회원을 관리할 수 있습니다.'});
     const b = await C.body(req);const by = 'admin:' + me.uid;
     const log = (id, op) => C.ledger({at:Date.now(), col:'users', id, op, by, doc:null});
 
@@ -57,7 +61,16 @@ module.exports = async (req, res) => {
       const all = await C.listCol('users');
       const reqs = (await C.listCol('user_req')).map(x => Object.assign({rid:x.id}, x.data)).filter(r => r.status === 'pending' || Date.now() - (r.doneAt || r.at || 0) < 30 * 864e5).sort((a, z) => (z.at || 0) - (a.at || 0));
       return C.send(res, 200, {users:all.map(x => C.publicUser(x.id, x.data)).sort((a, z) => a.id.localeCompare(z.id)), roles:ROLE_LABEL, requests:reqs,
-        rule:{pw:C.PW_RULE, lockFails:C.LOCK_FAILS, pwMaxDays:Math.round(C.PW_MAX_AGE / 864e5)}});
+        rule:Object.assign({myIp:C.clientIp(req), pw:C.PW_RULE, lockFails:C.LOCK_FAILS, pwMaxDays:Math.round(C.PW_MAX_AGE / 864e5)}, await secView())});
+    }
+    if (b.op === 'sec_get') return C.send(res, 200, Object.assign({myIp:C.clientIp(req)}, await secView()));
+    if (b.op === 'sec_set'){
+      const ips = (Array.isArray(b.adminIps) ? b.adminIps : String(b.adminIps || '').split(/[\s,]+/)).map(x => String(x).trim()).filter(Boolean);
+      const badIp = ips.find(x => !C.IP_RULE.test(x));if (badIp) throw new Bad(`IP 형식이 맞지 않습니다: ${badIp} (예: 211.234.10.5, 211.234.10.0/24)`);
+      const next = {otpAdmin:b.otpAdmin !== false, single:b.single !== false, adminIps:[...new Set(ips)]};
+      const ip = C.clientIp(req);
+      if (!C.ipAllowed(ip, Object.assign({}, next, {envIps:(await C.secPolicy()).envIps}))) throw new Bad(`지금 접속한 IP(${ip})가 목록에 없습니다. 저장하면 관리자 화면에 들어올 수 없게 되므로 이 IP를 먼저 넣으세요.`);
+      await C.setSecPolicy(next);await log('-', 'sec_set');return C.send(res, 200, Object.assign({ok:true}, await secView()));
     }
     if (b.op === 'create'){const r = await createOne(b);return C.send(res, 200, {ok:true, user:r.user, pw:r.pw});}
 
@@ -120,6 +133,7 @@ module.exports = async (req, res) => {
       Object.assign(u, C.newHash(pw), {mustChange:id !== me.uid, pwAt:Date.now(), fail:0, lockedAt:null, tv:(u.tv || 0) + 1, updatedAt:Date.now()});await C.putDoc('users', id, u);await log(id, 'reset_pw');
       return C.send(res, 200, {ok:true, pw});
     }
+    if (b.op === 'otp_reset'){Object.assign(u, {otpOn:false, otpSec:null, otpPend:null, otpStep:0, tv:(u.tv || 0) + 1, updatedAt:Date.now()});await C.putDoc('users', id, u);await log(id, 'otp_reset');return C.send(res, 200, {ok:true});}
     if (b.op === 'unlock'){Object.assign(u, {fail:0, lockedAt:null, updatedAt:Date.now()});await C.putDoc('users', id, u);await log(id, 'unlock');return C.send(res, 200, {ok:true});}
     if (b.op === 'delete'){
       await guard(id, u, {role:u.role, active:u.active !== false, del:true});

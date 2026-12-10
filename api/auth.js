@@ -1,7 +1,8 @@
 // POST /api/auth — 회원 로그인 (계정은 users/{아이디}, 센터 관리자가 발급)
 //  {op:'status'}                              → 저장소·암호화 준비 여부, 최초 관리자 필요 여부
 //  {op:'setup', setupCode, id, name, pw}      → 최초 1회: 관리자 계정 만들기 (발급된 최초 설정 코드 필요)
-//  {op:'login', id, pw}                       → 로그인 (HttpOnly 세션 쿠키 + 토큰)
+//  {op:'login', id, pw, otp?}                 → 로그인 (HttpOnly 세션 쿠키 + 토큰). 관리자는 OTP 6자리 필요
+//                                               (처음이면 {otpSetup, secret, uri} → OTP 앱에 등록 후 같은 요청에 otp를 붙여 다시)
 //  {op:'me'}                                  → 지금 로그인한 계정
 //  {op:'change_pw', pw, newPw}                → 내 비밀번호 바꾸기
 //  {op:'logout'}                              → 로그아웃 (쿠키 삭제)
@@ -11,7 +12,9 @@ const crypto = require('crypto');
 const C = require('./_lib/core');
 
 async function issue(res, id, u){
-  const claims = {uid:id, role:u.role, name:u.name || id, sup:u.sup || null, sid:u.sid || null, tv:u.tv || 0, exp:Date.now() + C.SESSION_MS};
+  // 새 세션 번호: 같은 계정의 이전 세션은 끊긴다(동시 접속 차단 정책)
+  u.sv = crypto.randomBytes(9).toString('base64url');await C.putDoc('users', id, u);
+  const claims = {uid:id, role:u.role, name:u.name || id, sup:u.sup || null, sid:u.sid || null, tv:u.tv || 0, sv:u.sv, exp:Date.now() + C.SESSION_MS};
   if (u.role === 'driver' && u.driverId){claims.sub = u.driverId;claims.driverId = u.driverId;const d = await C.getDoc('drivers', u.driverId).catch(() => null);claims.veh = d && d.veh || null;}
   else claims.sub = id;
   const token = await C.sign(claims);
@@ -64,6 +67,32 @@ module.exports = async (req, res) => {
       }
       if (u.active === false) return C.send(res, 403, {error:'사용이 중지된 계정입니다. 관리자에게 문의하세요.'});
       if (u.expiresAt && Date.now() > u.expiresAt) return C.send(res, 403, {error:'사용 기한이 지난 계정입니다. 관리자에게 연장을 요청하세요.'});
+      const pol = await C.secPolicy();
+      if (u.role === 'admin' && !C.ipAllowed(C.clientIp(req), pol)){
+        await C.ledger({at:Date.now(), col:'users', id, op:'ip_block', by:ipm || '-', doc:null});
+        return C.send(res, 403, {error:`이 위치(IP ${C.clientIp(req)})에서는 관리자 로그인이 허용되지 않습니다. 센터에 지정된 PC에서 접속하세요.`});
+      }
+      if (u.role === 'admin' && pol.otpAdmin){
+        const code = String(b.otp || '').trim();
+        if (!u.otpOn){ // 처음: OTP 앱 등록
+          if (!code){if (!u.otpPend) {u.otpPend = C.totpNew();await C.putDoc('users', id, u);}
+            return C.send(res, 200, {otpSetup:true, id, secret:u.otpPend, uri:C.otpUri(u.otpPend, id)});}
+          const st = C.totpCheck(u.otpPend, code, 0);
+          if (st < 0) return C.send(res, 401, {error:'OTP 인증번호가 맞지 않습니다. 앱에 표시된 6자리를 다시 넣으세요.', otpSetup:true});
+          Object.assign(u, {otpOn:true, otpSec:u.otpPend, otpPend:null, otpStep:st});
+          await C.ledger({at:Date.now(), col:'users', id, op:'otp_on', by:ipm || '-', doc:null});
+        } else {
+          if (!code) return C.send(res, 200, {otpNeeded:true, id});
+          const st = C.totpCheck(u.otpSec, code, u.otpStep || 0);
+          if (st < 0){
+            u.fail = (u.fail || 0) + 1;const lockNow = u.fail >= C.LOCK_FAILS;if (lockNow) u.lockedAt = Date.now();
+            await C.putDoc('users', id, u);await C.ledger({at:Date.now(), col:'users', id, op:'otp_fail', by:ipm || '-', doc:null});
+            if (lockNow) return C.send(res, 423, {error:`인증에 ${C.LOCK_FAILS}회 실패해 계정이 잠겼습니다. 다른 관리자에게 잠금 해제를 요청하세요.`});
+            return C.send(res, 401, {error:'OTP 인증번호가 맞지 않습니다.', otpNeeded:true});
+          }
+          u.otpStep = st;
+        }
+      }
       const prev = {prevLogin:u.lastLogin || null, prevIp:u.lastIp || null};
       const pwExpired = !u.mustChange && Date.now() - (u.pwAt || u.createdAt || 0) > C.PW_MAX_AGE;
       if (pwExpired) u.mustChange = true; // 90일이 지나면 로그인 직후 비밀번호를 바꾸게 한다
@@ -81,7 +110,9 @@ module.exports = async (req, res) => {
         return C.send(res, 404, {error:`'${id}' 계정이 없습니다. ` + (ad.length ? '센터 관리자 아이디: ' + ad.join(', ') : '관리자 계정이 없습니다.'), admins:ad});
       }
       if (!C.pwOk(b.newPw)) return C.send(res, 400, {error:'새 비밀번호는 ' + C.PW_RULE + '이어야 합니다.'});
-      Object.assign(u, C.newHash(b.newPw), {active:true, fail:0, lockedAt:null, mustChange:false, pwAt:Date.now(), tv:(u.tv || 0) + 1, updatedAt:Date.now()});
+      Object.assign(u, C.newHash(b.newPw), {active:true, fail:0, lockedAt:null, mustChange:false, pwAt:Date.now(), tv:(u.tv || 0) + 1, updatedAt:Date.now(), otpOn:false, otpSec:null, otpPend:null});
+      // 비상 복구: 관리자 접속 IP 제한도 풀어 둔다 (복구 후 다시 설정)
+      const pol0 = await C.secPolicy();if ((pol0.adminIps || []).length){await C.setSecPolicy(Object.assign({}, pol0, {adminIps:[]}));await C.ledger({at:Date.now(), col:'users', id, op:'sec_set', by:'recover', doc:null});}
       await C.putDoc('users', id, u);await C.redis(['SET', 'sys:admins', '1']);
       await C.ledger({at:Date.now(), col:'users', id, op:'recover', by:C.clientIp(req).replace(/\.\d+$/, '.*'), doc:null});
       return C.send(res, 200, await issue(res, id, u));
@@ -100,7 +131,7 @@ module.exports = async (req, res) => {
       await C.ledger({at:Date.now(), col:'users', id:wantId || rid, op:'request', by:'public', doc:null});
       return C.send(res, 200, {ok:true, rid});
     }
-    const me = await C.who(req);if (!me || !me.uid) return C.send(res, 401, {error:'login'});
+    const me = await C.who(req);if (!me || !me.uid) return C.unauth(req, res);
     if (b.op === 'me'){const u = await C.getDoc('users', me.uid);return C.send(res, 200, Object.assign(C.publicUser(me.uid, u), {exp:me.exp}));}
     if (b.op === 'update_me'){const u = await C.getDoc('users', me.uid);u.name = String(b.name || '').trim().slice(0, 40) || me.uid;await C.putDoc('users', me.uid, u);return C.send(res, 200, C.publicUser(me.uid, u));}
     if (b.op === 'change_pw'){

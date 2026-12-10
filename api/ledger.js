@@ -4,7 +4,7 @@ module.exports = async (req, res) => {
   if (req.method !== 'POST') return C.send(res, 405, {error:'method'});
   if (!C.configured() || !C.encReady()) return C.send(res, 503, {error:'storage_not_configured'});
   try{
-    const u = await C.who(req);if (!u || u.role !== 'admin') return C.send(res, 401, {error:'login'});
+    const u = await C.who(req);if (!u || u.role !== 'admin') return C.unauth(req, res);
     const b = await C.body(req);
     if (b.op === 'verify') return C.send(res, 200, await C.ledgerVerify());
     if (b.op === 'tail') return C.send(res, 200, {rows:await C.ledgerTail(Math.min(200, Math.max(1, +b.n || 30)))});

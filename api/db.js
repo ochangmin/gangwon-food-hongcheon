@@ -7,7 +7,7 @@ module.exports = async (req, res) => {
   if (!C.configured()) return C.send(res, 503, {error:'storage_not_configured'});
   if (!C.encReady()) return C.send(res, 503, {error:'encryption_key_missing'});
   try{
-    const u = await C.who(req);if (!u) return C.send(res, 401, {error:'login'});
+    const u = await C.who(req);if (!u) return C.unauth(req, res);
     const b = await C.body(req);const op = b.op;
     if (op === 'list'){
       const col = String(b.col || '');if (!C.COL_RE.test(col) || ['sys', 'users', 'user_req', 'sup_auth'].includes(col)) return C.send(res, 400, {error:'col'});

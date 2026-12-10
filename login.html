@@ -16,6 +16,8 @@ select{display:block;width:100%;margin-top:6px;padding:11px 12px;font:500 15px/1
 input:focus{border-color:var(--accent);box-shadow:0 0 0 4px rgba(11,136,147,.14)}
 .rules{list-style:none;margin:8px 0 0;padding:0;display:flex;flex-wrap:wrap;gap:6px}.rules li{font-size:12px;padding:3px 9px;border-radius:999px;background:#F1F3F5;color:#8D9197}.rules li.ok{background:#E7F5EE;color:var(--ok);font-weight:600}.rules li.ok::before{content:"✓ "}
 .hint{font-size:12px;color:#8D9197;margin-top:5px}
+.steps{margin:12px 0 0;padding-left:20px;font-size:13px;line-height:1.6;color:var(--ink)}.qr{display:grid;place-items:center;margin:12px auto 6px;width:180px;height:180px;background:#fff}.qr svg{width:180px;height:180px}.key{display:inline-block;margin-top:4px;padding:4px 8px;background:#F1F3F5;border-radius:6px;font:600 13px/1.4 ui-monospace,Consolas,monospace;color:var(--ink);letter-spacing:1px;word-break:break-all}
+#otp{font:700 22px/1.2 ui-monospace,Consolas,monospace;letter-spacing:8px;text-align:center}
 button.go{width:100%;margin-top:18px;padding:13px;border:none;border-radius:11px;background:var(--accent);color:#fff;font:700 15.5px/1 inherit;font-family:inherit;cursor:pointer}button.go:disabled{opacity:.6;cursor:wait}
 .msg{min-height:20px;margin:10px 0 0;font-size:13px;color:var(--crit)}.msg.ok{color:var(--ok)}
 .ft{margin:14px 0 0;padding-top:12px;border-top:1px solid var(--line);font-size:12px;color:#8D9197;line-height:1.5}
@@ -32,6 +34,18 @@ button.go{width:100%;margin-top:18px;padding:13px;border:none;border-radius:11px
     <label for="pw">비밀번호</label><input id="pw" name="password" type="password" autocomplete="current-password" required>
     <button class="go">로그인</button>
     <p class="alt"><a href="#" id="toReq">계정이 없나요? 계정 등록 신청</a><br><a href="#" id="toRec" style="font-weight:500;color:#8D9197">계정이 잠겼거나 관리자 아이디를 모르나요?</a></p>
+  </form>
+
+  <form id="fOtp" hidden>
+    <p class="sub" style="margin:0" id="otpWhy"></p>
+    <div id="otpSetupBox" hidden>
+      <ol class="steps"><li>휴대폰에 <b>Google Authenticator</b> 또는 <b>Microsoft Authenticator</b> 앱을 설치합니다.</li><li>앱에서 <b>QR 코드 스캔</b>을 눌러 아래 그림을 찍습니다.</li><li>앱에 나온 <b>6자리 숫자</b>를 아래에 넣습니다.</li></ol>
+      <div id="otpQr" class="qr" aria-label="OTP 등록용 QR 코드"></div>
+      <div class="hint" style="text-align:center">QR을 찍을 수 없으면 앱에서 「설정 키 입력」을 고르고 아래 키를 넣으세요.<br><code id="otpKey" class="key"></code></div>
+    </div>
+    <label for="otp">OTP 인증번호 (6자리)</label><input id="otp" inputmode="numeric" autocomplete="one-time-code" maxlength="6" pattern="[0-9]{6}" placeholder="000000" required>
+    <button class="go">확인</button>
+    <p class="alt"><a href="#" class="toLogin3">로그인으로 돌아가기</a></p>
   </form>
 
   <form id="fRec" hidden>
@@ -80,13 +94,14 @@ button.go{width:100%;margin-top:18px;padding:13px;border:none;border-radius:11px
   <p class="msg" id="m" role="alert"></p>
   <p class="ft">계정이 없거나 비밀번호를 잊었으면 센터 관리자에게 요청하세요. 공용 PC에서는 사용 후 로그아웃하세요.</p>
 </main>
+<script src="/vendor/qrcode.min.js"></script>
 <script>
 (() => {
   const $ = id => document.getElementById(id);const msg = (t, ok) => {$('m').textContent = t || '';$('m').className = 'msg' + (ok ? ' ok' : '');};
   const call = async (body, tok) => {const r = await fetch('/api/auth', {method:'POST', credentials:'same-origin', headers:Object.assign({'Content-Type':'application/json'}, tok ? {Authorization:'Bearer ' + tok} : {}), body:JSON.stringify(body)});
     let j = {};try{j = await r.json();}catch(e){}if (!r.ok) throw new Error(j.error || ('오류 ' + r.status));return j;};
-  const show = id => ['fLogin', 'fChange', 'fSetup', 'fOff', 'fReq', 'fRec'].forEach(x => $(x).hidden = x !== id);
-  let pending = null, curPw = '';
+  const show = id => ['fLogin', 'fChange', 'fSetup', 'fOff', 'fReq', 'fRec', 'fOtp'].forEach(x => $(x).hidden = x !== id);
+  let pending = null, curPw = '', curId = '';
   // 로그인 결과를 화면 앱이 쓰는 형식으로 저장하고 역할별 첫 화면으로 이동
   function enter(j){
     try{
@@ -102,10 +117,26 @@ button.go{width:100%;margin-top:18px;padding:13px;border:none;border-radius:11px
   }
   const busy = (f, on) => f.querySelectorAll('button').forEach(b => b.disabled = on);
   $('fLogin').addEventListener('submit', async e => {e.preventDefault();busy(e.target, true);msg('');
-    try{const pw = $('pw').value;const j = await call({op:'login', id:$('id').value.trim(), pw});
-      if (j.mustChange){pending = j;curPw = pw;$('chUser').value = j.id;show('fChange');$('sub').textContent = j.name + ' 님, 환영합니다.';if (j.pwExpired) $('chWhy').textContent = '비밀번호를 사용한 지 90일이 지났습니다. 보안을 위해 새 비밀번호로 바꾸세요.';$('npw').focus();}
-      else enter(j);}
+    try{const pw = $('pw').value;curId = $('id').value.trim();const j = await call({op:'login', id:curId, pw});after(j, pw);}
     catch(x){msg(x.message);$('pw').value = '';$('pw').focus();}finally{busy(e.target, false);}});
+  // 로그인 응답 처리: OTP 등록·확인 → 비밀번호 변경 → 입장
+  function after(j, pw){
+    curPw = pw;
+    if (j.otpSetup || j.otpNeeded){
+      $('otpSetupBox').hidden = !j.otpSetup;$('otp').value = '';
+      $('otpWhy').innerHTML = j.otpSetup ? '관리자 계정은 <b>OTP 이중인증</b>을 써야 합니다. 처음 한 번만 OTP 앱에 등록하세요.' : '휴대폰 OTP 앱에 표시된 <b>6자리 인증번호</b>를 넣으세요.';
+      if (j.otpSetup){$('otpKey').textContent = j.secret.replace(/(.{4})/g, '$1 ').trim();
+        try{const q = qrcode(0, 'M');q.addData(j.uri);q.make();$('otpQr').innerHTML = q.createSvgTag({cellSize:4, margin:2, scalable:true});}catch(e){$('otpQr').textContent = 'QR을 그리지 못했습니다. 아래 키를 직접 넣으세요.';}}
+      show('fOtp');$('sub').textContent = 'OTP 인증';$('otp').focus();return;
+    }
+    if (j.mustChange){pending = j;$('chUser').value = j.id;show('fChange');$('sub').textContent = j.name + ' 님, 환영합니다.';if (j.pwExpired) $('chWhy').textContent = '비밀번호를 사용한 지 90일이 지났습니다. 보안을 위해 새 비밀번호로 바꾸세요.';$('npw').focus();}
+    else enter(j);
+  }
+  $('otp').addEventListener('input', () => {$('otp').value = $('otp').value.replace(/[^0-9]/g, '').slice(0, 6);});
+  $('fOtp').addEventListener('submit', async e => {e.preventDefault();msg('');busy(e.target, true);
+    try{const j = await call({op:'login', id:curId, pw:curPw, otp:$('otp').value});after(j, curPw);}
+    catch(x){msg(x.message);$('otp').value = '';$('otp').focus();}finally{busy(e.target, false);}});
+  document.querySelector('.toLogin3').addEventListener('click', e => {e.preventDefault();msg('');curPw = '';show('fLogin');$('sub').textContent = '센터에서 발급한 계정으로 로그인하세요.';$('pw').value = '';$('pw').focus();});
   const RULES = {len:v => v.length >= 10, al:v => /[A-Za-z]/.test(v), num:v => /[0-9]/.test(v), sp:v => /[^A-Za-z0-9]/.test(v), diff:v => !!v && v !== curPw, eq:v => !!v && v === $('npw2').value};
   const RULE_TXT = {len:'10자 이상', al:'영문', num:'숫자', sp:'특수문자(! @ # $ % * ? 등)', diff:'지금 비밀번호와 다르게', eq:'확인 칸과 같게'};
   const ruleCheck = () => {const v = $('npw').value;const miss = [];document.querySelectorAll('#pwRules li').forEach(li => {const ok = RULES[li.dataset.r](v);li.classList.toggle('ok', ok);if (!ok) miss.push(RULE_TXT[li.dataset.r]);});return miss;};
@@ -133,6 +164,9 @@ button.go{width:100%;margin-top:18px;padding:13px;border:none;border-radius:11px
     catch(x){msg(x.message);}finally{busy(e.target, false);}});
   (async () => {
     if (new URLSearchParams(location.search).has('out')){try{await call({op:'logout'});}catch(e){}try{localStorage.removeItem('gfl:rt');localStorage.removeItem('gfl:sess');sessionStorage.removeItem('gfl:sup');}catch(e){}msg('로그아웃했습니다.', true);}
+    const why = new URLSearchParams(location.search).get('why');
+    if (why === 'other_session') msg('다른 기기에서 같은 계정으로 로그인하여 접속이 끊겼습니다. 본인이 아니라면 비밀번호를 바꾸세요.');
+    else if (why === 'ip') msg('허용되지 않은 위치(IP)에서는 관리자 기능을 쓸 수 없습니다.');
     let st = {};try{st = await call({op:'status'});}catch(e){}
     if (!st.configured){show('fOff');return;}
     if (st.setupNeeded){show('fSetup');$('sc').focus();return;}
