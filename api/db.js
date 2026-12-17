@@ -37,7 +37,8 @@ module.exports = async (req, res) => {
         await C.putDoc(col, id, d);}
       // 변경 원장에 기록 (비밀번호 문서는 내용 해시 없이 기록만)
       const secretCol = col === 'auth' || col === 'sup_auth';
-      await C.ledger({at:Date.now(), col, id, op, by:u.role + ':' + u.sub, doc:op === 'delete' || secretCol ? null : C.sha256(JSON.stringify(chk.data))});
+      // 단말 위치(dev_pos)는 1분마다 바뀌는 실시간 값이라 변경 원장에 남기지 않는다 (원장이 위치 기록으로 불어나지 않게)
+      if (col !== 'dev_pos') await C.ledger({at:Date.now(), col, id, op, by:u.role + ':' + u.sub, doc:op === 'delete' || secretCol ? null : C.sha256(JSON.stringify(chk.data))});
       return C.send(res, 200, {ok:true});
     }
     return C.send(res, 400, {error:'op'});
