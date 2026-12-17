@@ -5,16 +5,18 @@
 const fs = require('fs'), path = require('path'), http = require('http'), crypto = require('crypto');
 
 function createStore(dir, opts = {}){
-  fs.mkdirSync(path.join(dir, 'backups'), {recursive:true});
+  fs.mkdirSync(path.join(dir, 'backups'), {recursive:true, mode:0o700});
+  // 저장소·백업 파일에는 복호화 키가 함께 있으므로 서버 계정만 읽게 한다
+  try{fs.chmodSync(dir, 0o700);fs.chmodSync(path.join(dir, 'backups'), 0o700);for (const f of ['store.json', ...fs.readdirSync(path.join(dir, 'backups')).map(x => 'backups/' + x)]){const q = path.join(dir, f);if (fs.existsSync(q)) fs.chmodSync(q, 0o600);}}catch(e){}
   const file = path.join(dir, 'store.json');
   let H = {}, KV = {}, L = {}, EXP = {};
   try{const j = JSON.parse(fs.readFileSync(file, 'utf8'));H = j.H || {};KV = j.KV || {};L = j.L || {};EXP = j.EXP || {};}catch(e){if (e.code !== 'ENOENT') throw new Error('저장소 파일을 읽지 못했습니다: ' + e.message);}
   let timer = null, dirty = false;
   function flush(){
     if (!dirty) return;dirty = false;
-    const tmp = file + '.tmp';fs.writeFileSync(tmp, JSON.stringify({v:1, at:Date.now(), H, KV, L, EXP}));fs.renameSync(tmp, file);
+    const tmp = file + '.tmp';fs.writeFileSync(tmp, JSON.stringify({v:1, at:Date.now(), H, KV, L, EXP}), {mode:0o600});fs.renameSync(tmp, file);
     const day = new Date().toISOString().slice(0, 10), bk = path.join(dir, 'backups', `store-${day}.json`);
-    if (!fs.existsSync(bk)){fs.copyFileSync(file, bk);const keep = opts.keepDays || 30;
+    if (!fs.existsSync(bk)){fs.copyFileSync(file, bk);try{fs.chmodSync(bk, 0o600);}catch(e){}const keep = opts.keepDays || 30;
       fs.readdirSync(path.join(dir, 'backups')).filter(f => /^store-\d{4}-\d{2}-\d{2}\.json$/.test(f)).sort().slice(0, -keep).forEach(f => fs.unlinkSync(path.join(dir, 'backups', f)));}
   }
   const touch = () => {dirty = true;clearTimeout(timer);timer = setTimeout(flush, 500);};
