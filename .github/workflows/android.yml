@@ -28,7 +28,13 @@ jobs:
         run: gradle -p android assembleRelease --no-daemon --stacktrace
       - name: 파일 이름 정리
         run: cp android/app/build/outputs/apk/release/app-release.apk gwfood-driver.apk && ls -la gwfood-driver.apk
+      - name: 서명 키가 없으면 배포하지 않음 (다른 키로 서명된 앱이 올라가면 설치된 앱이 업데이트되지 않음)
+        if: env.KEYSTORE_FILE == ''
+        run: echo "::warning::ANDROID_KEYSTORE_* Secrets 가 없어 디버그 키로 빌드했습니다. 사이트 다운로드에는 올리지 않습니다. 아티팩트로만 받으세요."
+      - uses: actions/upload-artifact@v4
+        with: {name: gwfood-app-apk, path: gwfood-driver.apk, retention-days: 14}
       - name: 사이트 다운로드 폴더에 올리기 (저장소가 비공개여도 급식.shop에서 받을 수 있게)
+        if: env.KEYSTORE_FILE != ''
         run: |
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
