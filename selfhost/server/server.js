@@ -26,7 +26,13 @@ function log(...a){console.log(new Date().toISOString().replace('T', ' ').slice(
 async function main(){
   fs.mkdirSync(STORAGE, {recursive:true});
   // ── 저장소: UPSTASH_URL 이 있으면 외부 Upstash, 없으면 내장 저장소 ──
-  if (!process.env.KV_REST_API_URL && !process.env.UPSTASH_REDIS_REST_URL){
+  if (process.env.REDIS_URL && !process.env.KV_REST_API_URL){
+    // 상용 DBMS: Redis (Redis Open Source 8.x 또는 Redis Software) — 서버 내부에서만 중계
+    const {createRedisGateway} = require('./redisgw');
+    const gw = createRedisGateway(process.env.REDIS_URL);
+    process.env.KV_REST_API_URL = await gw.listen();process.env.KV_REST_API_TOKEN = gw.token;
+    const ru = new URL(process.env.REDIS_URL);log('Redis 저장소 사용:', ru.hostname + ':' + (ru.port || 6379) + (ru.pathname && ru.pathname !== '/' ? ru.pathname : ''));
+  } else if (!process.env.KV_REST_API_URL && !process.env.UPSTASH_REDIS_REST_URL){
     const {createStore} = require('./store');
     const st = createStore(STORAGE, {keepDays:+(process.env.BACKUP_KEEP_DAYS || 30)});
     process.env.KV_REST_API_URL = await st.listen();process.env.KV_REST_API_TOKEN = st.token;

@@ -68,6 +68,18 @@ Caddy 예시 (`Caddyfile`):
 }
 ```
 
+### 상용 DBMS(Redis) 사용 — 센터 전산실 운영 기준
+
+자체보안대책에 적은 운영 구성은 **Ubuntu Server 26.04 LTS + Redis Open Source 8.2 + Node.js 26 LTS + F5 NGINX 1.30** 입니다.
+
+1. Redis 8.2 설치(Redis 공식 저장소): `sudo apt-get install -y lsb-release curl gpg` 후 redis.io 안내대로 `packages.redis.io` 저장소를 등록하고 `sudo apt-get install -y redis=6:8.2.*`
+2. `/etc/redis/redis.conf`: `bind 127.0.0.1 -::1`, `protected-mode yes`, `requirepass 긴비밀번호`, `appendonly yes` (자료 지속 저장) → `sudo systemctl restart redis-server`
+3. `.env` 에 `REDIS_URL=redis://:긴비밀번호@127.0.0.1:6379/0` 을 넣고 서버를 다시 시작 → 시작 기록에 `Redis 저장소 사용` 이 나오면 정상
+4. 기존 내장 저장소 자료 옮기기: `node server/backup.js export 옮길자료.json` → `node server/backup.js import 옮길자료.json --redis`
+5. 백업: `node server/backup.js export 백업.json --redis` (백업 NAS가 매일 가져감) · Redis 자체 저장 파일(appendonly)도 함께 보관
+
+자료는 서버가 AES-256-GCM 으로 암호화한 뒤 Redis에 넣으므로, Redis 파일만으로는 내용을 읽을 수 없습니다.
+
 ## 5. 백업과 복원
 
 - **자동**: 하루 한 번 `storage/backups/store-날짜.json` (30일 보관).
