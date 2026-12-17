@@ -1,5 +1,5 @@
 # 강원 먹거리 이음 — 자체 설치형 서버
-FROM node:20-alpine
+FROM node:26-alpine
 WORKDIR /app
 COPY . .
 RUN rm -rf storage && mkdir -p /app/storage && chown -R node:node /app

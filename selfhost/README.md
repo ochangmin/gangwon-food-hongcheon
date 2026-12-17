@@ -11,7 +11,7 @@ Vercel·Upstash 없이 **PC나 서버 한 대**에서 급식.shop과 같은 시�
 | 내장 저장소 (`server/store.js`) | 자료를 `storage/store.json` 에 암호화해 저장, 하루 한 번 `storage/backups/` 에 자동 사본 |
 | 백업 도구 (`server/backup.js`) | 자료 내보내기·가져오기, Vercel(Upstash) 자료 옮겨 오기 |
 
-필요한 것: **Node.js 18 이상** (추가 설치 패키지 없음), 인터넷(지도 배경 타일용).
+필요한 것: **Node.js 26 LTS** (보안지원 2029.4.30까지) (추가 설치 패키지 없음), 인터넷(지도 배경 타일용).
 
 ---
 

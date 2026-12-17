@@ -2,8 +2,8 @@
 # 강원 먹거리 이음 — 리눅스 설치 (Ubuntu/Debian, systemd)
 set -e
 cd "$(dirname "$0")"; DIR="$(pwd)"
-if ! command -v node >/dev/null || [ "$(node -p 'process.versions.node.split(".")[0]')" -lt 18 ]; then
-  echo "Node.js 18 이상이 필요합니다. 예) curl -fsSL https://deb.nodesource.com/setup_20.x | sudo -E bash - && sudo apt-get install -y nodejs"; exit 1; fi
+if ! command -v node >/dev/null || [ "$(node -p 'process.versions.node.split(".")[0]')" -lt 26 ]; then
+  echo "Node.js 26 LTS 가 필요합니다(보안지원 2029.4.30까지). 예) Rocky Linux: curl -fsSL https://rpm.nodesource.com/setup_26.x | sudo bash - && sudo dnf install -y nodejs / Ubuntu: curl -fsSL https://deb.nodesource.com/setup_26.x | sudo -E bash - && sudo apt-get install -y nodejs"; exit 1; fi
 [ -f .env ] || cp .env.example .env
 mkdir -p storage && chmod 700 storage
 sudo tee /etc/systemd/system/gwfood.service >/dev/null <<UNIT
