@@ -41,6 +41,8 @@ import android.print.PrintDocumentAdapter;
 import android.print.PrintDocumentInfo;
 import android.print.PrintManager;
 import android.provider.MediaStore;
+import android.speech.tts.TextToSpeech;
+import java.util.Locale;
 import android.text.InputType;
 import android.util.Base64;
 import android.view.Gravity;
@@ -91,7 +93,7 @@ import java.util.UUID;
  */
 public class MainActivity extends Activity {
     static final String DEF_SERVER = "https://www.xn--kj0b080b.shop"; // 급식.shop
-    static final String APP_VER = "2.0";
+    static final String APP_VER = "2.1";
     String server = DEF_SERVER;
     String home(){return server + "/?app=android";}
     // 지금 열린 페이지의 출처 — 앱 기능(블루투스·인쇄·저장·바깥 링크)은 설정된 서버 페이지에서만 허용
@@ -158,6 +160,7 @@ public class MainActivity extends Activity {
     final Map<String, String> foundName = new LinkedHashMap<>();
     final Map<String, BluetoothGatt> gatts = new LinkedHashMap<>();
     long apkDl = -1; BroadcastReceiver dlRecv;
+    TextToSpeech tts; boolean ttsOk = false; static final int REQ_NOTI = 14; String pendingTrack = null;
 
     static UUID uuid16(int v){return UUID.fromString(String.format("0000%04x-0000-1000-8000-00805f9b34fb", v));}
 
@@ -178,6 +181,7 @@ public class MainActivity extends Activity {
     @Override protected void onCreate(Bundle b){
         super.onCreate(b);
         prefs = getSharedPreferences("gw", MODE_PRIVATE);
+        tts = new TextToSpeech(this, st -> {ttsOk = st == TextToSpeech.SUCCESS;if (ttsOk) tts.setLanguage(Locale.KOREAN);});
         String sv = normalizeServer(prefs.getString("server", DEF_SERVER));server = sv == null ? DEF_SERVER : sv;
         web = new WebView(this);
         web.setBackgroundColor(Color.WHITE);
@@ -414,6 +418,7 @@ public class MainActivity extends Activity {
     @Override protected void onDestroy(){
         for (BluetoothGatt g : gatts.values()) try{g.close();}catch(SecurityException e){}
         if (dlRecv != null) try{unregisterReceiver(dlRecv);}catch(Exception e){}
+        try{tts.shutdown();}catch(Exception e){}
         super.onDestroy();
     }
 
@@ -426,11 +431,40 @@ public class MainActivity extends Activity {
     @Override public void onRequestPermissionsResult(int code, String[] p, int[] r){
         boolean ok = r.length > 0 && r[0] == PackageManager.PERMISSION_GRANTED;
         if (code == REQ_LOC && geoCb != null){geoCb.invoke(geoOrigin, ok, false);geoCb = null;}
+        if (code == REQ_NOTI && pendingTrack != null){String c = pendingTrack;pendingTrack = null;startTrack(c);}
         if (code == REQ_BT){if (ok) startScan(); else emit("{\"type\":\"error\",\"msg\":\"블루투스 권한이 거부되었습니다. 설정에서 허용해 주세요.\"}");}
     }
 
     // ── 웹 화면으로 이벤트 전달 ──
     void emit(String json){ui.post(() -> web.evaluateJavascript("window.__ble&&window.__ble(" + JSONObject.quote(json) + ")", null));}
+
+    // ── 운행 중 위치 보고 서비스 ──
+    void startTrack(String cfg){
+        if (!hasLoc()){Toast.makeText(this, "위치 권한을 허용해야 운행 중 위치를 보낼 수 있습니다.", Toast.LENGTH_LONG).show();return;}
+        if (Build.VERSION.SDK_INT >= 33 && checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED && !prefs.getBoolean("notiAsked", false)){
+            prefs.edit().putBoolean("notiAsked", true).apply();pendingTrack = cfg;requestPermissions(new String[]{Manifest.permission.POST_NOTIFICATIONS}, REQ_NOTI);return;
+        }
+        Intent i = new Intent(this, TrackService.class).setAction(TrackService.ACT_START).putExtra("cfg", cfg);
+        try{if (Build.VERSION.SDK_INT >= 26) startForegroundService(i); else startService(i);}catch(Exception e){}
+    }
+    void updateTrack(String cfg){
+        if (!TrackService.running) return;
+        try{startService(new Intent(this, TrackService.class).setAction(TrackService.ACT_UPDATE).putExtra("cfg", cfg));}catch(Exception e){}
+    }
+    void stopTrack(){if (TrackService.running) try{startService(new Intent(this, TrackService.class).setAction(TrackService.ACT_STOP));}catch(Exception e){}}
+
+    // ── 내비 앱으로 길 안내 (T맵·카카오맵·네이버지도) — 없으면 플레이 스토어 ──
+    void navigate(String app, String name, double lat, double lng){
+        String nm = Uri.encode(name == null ? "목적지" : name);String uri, pkg;
+        if ("kakao".equals(app)){uri = "kakaomap://route?ep=" + lat + "," + lng + "&by=CAR";pkg = "net.daum.android.map";}
+        else if ("naver".equals(app)){uri = "nmap://navigation?dlat=" + lat + "&dlng=" + lng + "&dname=" + nm + "&appname=kr.metaict.gwfood";pkg = "com.nhn.android.nmap";}
+        else {uri = "tmap://route?goalname=" + nm + "&goalx=" + lng + "&goaly=" + lat;pkg = "com.skt.tmap.ku";}
+        try{Intent i = new Intent(Intent.ACTION_VIEW, Uri.parse(uri));i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);startActivity(i);}
+        catch(Exception e){
+            Toast.makeText(this, "길 안내 앱이 설치되어 있지 않습니다. 설치 화면으로 이동합니다.", Toast.LENGTH_LONG).show();
+            try{startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse("market://details?id=" + pkg)));}catch(Exception x){openExternal(Uri.parse("https://play.google.com/store/apps/details?id=" + pkg));}
+        }
+    }
 
     // 이름은 예전 기사 앱과 같이 AndroidBLE (웹 화면 호환)
     class Bridge {
@@ -448,6 +482,13 @@ public class MainActivity extends Activity {
         @JavascriptInterface public void openUrl(String url){if (!trusted()) return;ui.post(() -> openExternal(Uri.parse(url)));}
         @JavascriptInterface public void reload(){ui.post(() -> web.reload());}
         @JavascriptInterface public void openSettings(){MainActivity.this.openSettings();}
+        @JavascriptInterface public boolean hasNav(){return true;}
+        @JavascriptInterface public void navigate(String app, String name, double lat, double lng){if (!trusted()) return;ui.post(() -> MainActivity.this.navigate(app, name, lat, lng));}
+        @JavascriptInterface public void speak(String t){if (!trusted() || t == null || !ttsOk) return;tts.speak(t.length() > 300 ? t.substring(0, 300) : t, TextToSpeech.QUEUE_FLUSH, null, "gw");}
+        @JavascriptInterface public void trackStart(String cfg){if (!trusted() || cfg == null || cfg.length() > 100000) return;ui.post(() -> startTrack(cfg));}
+        @JavascriptInterface public void trackUpdate(String cfg){if (!trusted() || cfg == null || cfg.length() > 100000) return;ui.post(() -> updateTrack(cfg));}
+        @JavascriptInterface public void trackStop(){ui.post(MainActivity.this::stopTrack);}
+        @JavascriptInterface public boolean tracking(){return TrackService.running;}
         @JavascriptInterface public void checkUpdate(){if (!trusted()) return;ui.post(() -> MainActivity.this.checkUpdate(true));}
         @JavascriptInterface public void print(String title){if (!trusted()) return;ui.post(() -> doPrint(title == null ? "" : title));}
         @JavascriptInterface public void saveFile(String name, String mime, String b64){
