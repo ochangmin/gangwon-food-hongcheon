@@ -14,7 +14,7 @@ cp -r "$R/api" "$P/api"
 cp "$R/login.html" "$R/robots.txt" "$R/favicon.ico" "$P/public/"
 cp -r "$R/img" "$P/public/img"
 cp "$R/vendor/qrcode.min.js" "$P/public/vendor/"
-cp "$R/data/orders-demo.json" "$R/data/org.json" "$R/data/std-food.gz.b64.txt" "$P/public/data/"
+cp "$R/data/orders-demo.json" "$R/data/org.json" "$R/data/std-food.gz.b64.txt" "$R/data/korea-sgg.json" "$P/public/data/"
 cp "$R/downloads/"* "$P/public/downloads/" 2>/dev/null || true
 # Leaflet 1.9.4 (npm 공식 패키지) — 인터넷이 막힌 내부망에서도 지도 화면이 뜨도록
 T=$(mktemp -d); (cd "$T" && npm pack leaflet@1.9.4 --silent >/dev/null && tar xzf leaflet-1.9.4.tgz)
