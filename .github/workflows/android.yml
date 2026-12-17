@@ -1,4 +1,4 @@
-name: Android 기사 앱 빌드
+name: Android 앱 빌드 (먹거리 이음 통합 앱)
 on:
   push:
     paths: ['android/**', '.github/workflows/android.yml']
@@ -35,5 +35,5 @@ jobs:
           git fetch origin ${{ github.ref_name }} && git checkout -B ${{ github.ref_name }} origin/${{ github.ref_name }}
           mkdir -p downloads && cp gwfood-driver.apk downloads/gwfood-driver.apk
           printf '{"build":%s,"sha":"%s","at":"%s"}\n' "${{ github.run_number }}" "${GITHUB_SHA::7}" "$(date -u +%FT%TZ)" > downloads/version.json
-          git add downloads && git commit -m "기사 앱 빌드 ${{ github.run_number }} 배포" || exit 0
+          git add downloads && git commit -m "먹거리 이음 앱 빌드 ${{ github.run_number }} 배포" || exit 0
           for i in 1 2 3; do git push origin HEAD:${{ github.ref_name }} && break; git pull --rebase origin ${{ github.ref_name }}; done

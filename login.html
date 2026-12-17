@@ -34,6 +34,7 @@ button.go{width:100%;margin-top:18px;padding:13px;border:none;border-radius:11px
     <label for="pw">비밀번호</label><input id="pw" name="password" type="password" autocomplete="current-password" required>
     <button class="go">로그인</button>
     <p class="alt"><a href="#" id="toReq">계정이 없나요? 계정 등록 신청</a><br><a href="#" id="toRec" style="font-weight:500;color:#8D9197">계정이 잠겼거나 관리자 아이디를 모르나요?</a></p>
+    <p class="alt" id="appSrv" hidden style="font-size:13px;color:#8D9197">앱 접속 서버: <b id="appSrvName"></b> · <a href="#" id="toSrv">서버 주소 바꾸기</a></p>
   </form>
 
   <form id="fOtp" hidden>
@@ -172,6 +173,14 @@ button.go{width:100%;margin-top:18px;padding:13px;border:none;border-radius:11px
     if (st.setupNeeded){show('fSetup');$('sc').focus();return;}
     show('fLogin');$('id').focus();
   })();
+
+  // 안드로이드 통합 앱: 접속 서버 표시·변경 (급식.shop ↔ 센터 전산실 서버)
+  if (/GwFoodApp\//.test(navigator.userAgent) && window.AndroidBLE && window.AndroidBLE.openSettings){
+    try{$('appSrvName').textContent = window.AndroidBLE.server();}catch(e){}
+    $('appSrv').hidden = false;
+    $('toSrv').addEventListener('click', e => {e.preventDefault();window.AndroidBLE.openSettings();});
+  }
 })();
+
 </script>
 </body></html>

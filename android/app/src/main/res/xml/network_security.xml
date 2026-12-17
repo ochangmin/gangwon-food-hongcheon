@@ -1,2 +1,3 @@
 <?xml version="1.0" encoding="utf-8"?>
-<network-security-config><base-config cleartextTrafficPermitted="false" /></network-security-config>
+<!-- http(암호화 안 됨)는 센터 전산실 서버(내부망 주소)용으로만 쓴다: 앱 코드(MainActivity.normalizeServer)가 사설 IP·.local 주소만 허용 -->
+<network-security-config><base-config cleartextTrafficPermitted="true"><trust-anchors><certificates src="system" /></trust-anchors></base-config></network-security-config>
